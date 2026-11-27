@@ -15,16 +15,15 @@ const BASEMAPS = {
   },
 }
 
-// Room the floating UI takes up. On phones the panel sits at the bottom instead of the left.
-const fitPadding = () => (window.innerWidth < 760
-  ? { top: 70, bottom: Math.round(window.innerHeight * 0.45), left: 16, right: 16 }
-  : { top: 90, bottom: 150, left: 380, right: 40 })
+// The map has its own grid cell now, so only a small margin is needed around the area of interest.
+const fitPadding = () => (window.innerWidth < 760 ? { top: 16, bottom: 16, left: 12, right: 12 } : { top: 36, bottom: 36, left: 36, right: 36 })
 
 // Overlays are inserted below the 'labels' layer so place names stay readable on top.
 function style(basemap) {
   const b = BASEMAPS[basemap]
   return {
     version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
     sources: {
       base: { type: 'raster', tiles: b.tiles, tileSize: 256, attribution: b.attribution, maxzoom: b.maxzoom },
       labels: { type: 'raster', tiles: b.labels, tileSize: 256, maxzoom: b.maxzoom },
@@ -37,7 +36,7 @@ function style(basemap) {
 }
 
 // Add or update one georeferenced image overlay. Call only after the style has loaded.
-function setImage(map, id, url, corners, opacity, visible) {
+function setImage(map, id, url, corners, opacity, visible, beforeId = 'labels') {
   const src = map.getSource(id)
   if (!url) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none')
@@ -45,16 +44,52 @@ function setImage(map, id, url, corners, opacity, visible) {
   }
   if (!src) {
     map.addSource(id, { type: 'image', url, coordinates: corners })
-    map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity, 'raster-fade-duration': 0, 'raster-resampling': id === 'sar' ? 'linear' : 'nearest' } }, 'labels')
+    map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity, 'raster-fade-duration': 0, 'raster-resampling': id === 'sar' ? 'linear' : 'nearest' } }, map.getLayer(beforeId) ? beforeId : 'labels')
   } else if (src.url !== url) {
-    src.updateImage({ url, coordinates: corners })
-    src.url = url
+    // Only fetch for a visible layer whose picture changed: hidden layers catch up when shown, and fast day-stepping
+    // no longer starts (and then aborts) downloads nobody sees.
+    if (visible && src.url !== url) { src.updateImage({ url, coordinates: corners }); src.url = url }
   }
   map.setPaintProperty(id, 'raster-opacity', opacity)
   map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none')
 }
 
-export default function MapView({ base, manifest, scene, layers, opacity, basemap, compare, onPick, pick, camera }) {
+// District outlines + labels and roads/rail, drawn above the rasters but below basemap labels.
+function setVectors(map, base, il, layers) {
+  if (!map.getSource('districts')) {
+    map.addSource('districts', { type: 'geojson', data: base + il.districts })
+    map.addSource('roads', { type: 'geojson', data: base + il.roads })
+    map.addLayer({ id: 'roads-line', type: 'line', source: 'roads', filter: ['!=', ['get', 'kind'], 'railway'],
+      paint: { 'line-color': '#fde68a', 'line-opacity': 0.75,
+        'line-width': ['match', ['get', 'kind'], ['motorway', 'trunk'], 2, 'primary', 1.5, 1] } }, 'labels')
+    map.addLayer({ id: 'rail-line', type: 'line', source: 'roads', filter: ['==', ['get', 'kind'], 'railway'],
+      paint: { 'line-color': '#f87171', 'line-width': 1.6, 'line-dasharray': [3, 2] } }, 'labels')
+    map.addLayer({ id: 'districts-line', type: 'line', source: 'districts',
+      paint: { 'line-color': '#e2e8f0', 'line-opacity': 0.7, 'line-width': 1.1, 'line-dasharray': [4, 3] } })
+    map.addLayer({ id: 'districts-label', type: 'symbol', source: 'districts',
+      layout: { 'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold'], 'text-size': 12, 'text-transform': 'uppercase', 'text-letter-spacing': 0.08 },
+      paint: { 'text-color': '#e2e8f0', 'text-halo-color': '#0b1220', 'text-halo-width': 1.6 } })
+  }
+  const vis = (on) => (on ? 'visible' : 'none')
+  map.setLayoutProperty('roads-line', 'visibility', vis(layers.roads))
+  map.setLayoutProperty('rail-line', 'visibility', vis(layers.roads))
+  map.setLayoutProperty('districts-line', 'visibility', vis(layers.districts))
+  map.setLayoutProperty('districts-label', 'visibility', vis(layers.districts))
+}
+
+// "Map a Region" overlays: the chosen box (dashed amber) and a loaded result's confident flood (cyan).
+const rect = (b) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] } })
+const EMPTY = { type: 'FeatureCollection', features: [] }
+function setGeo(map, id, data, layers) {
+  const src = map.getSource(id)
+  if (src) src.setData(data)
+  else {
+    map.addSource(id, { type: 'geojson', data })
+    for (const l of layers) map.addLayer({ ...l, id: `${id}-${l.type}`, source: id })
+  }
+}
+
+export default function MapView({ base, manifest, scene, layers, opacity, basemap, compare, onPick, pick, camera, modelDay, region, onRegionBox, extra }) {
   const mainEl = useRef(null)
   const beforeEl = useRef(null)
   const maps = useRef({})
@@ -62,6 +97,12 @@ export default function MapView({ base, manifest, scene, layers, opacity, basema
   const [ready, setReady] = useState(0)
   const [split, setSplit] = useState(0.5)
   const corners = manifest.aoi.corners
+  // Box drawing reads the latest props from a ref, so the map's click handler is registered once.
+  const draw = useRef({ on: false, a: null })
+  draw.current.on = !!region?.drawing
+  draw.current.onBox = onRegionBox
+  draw.current.onPick = onPick
+  if (!region?.drawing) draw.current.a = null
 
   useEffect(() => {
     const opts = { style: style(basemap), bounds: manifest.aoi.bounds, fitBoundsOptions: { padding: fitPadding() }, attributionControl: { compact: true } }
@@ -71,7 +112,19 @@ export default function MapView({ base, manifest, scene, layers, opacity, basema
     main.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right')
     const sync = () => before.jumpTo({ center: main.getCenter(), zoom: main.getZoom(), bearing: main.getBearing(), pitch: main.getPitch() })
     main.on('move', sync)
-    main.on('click', (e) => onPick([e.lngLat.lng, e.lngLat.lat]))
+    main.on('click', (e) => {
+      const d = draw.current, p = [e.lngLat.lng, e.lngLat.lat]
+      if (!d.on) return d.onPick(p)
+      if (!d.a) { d.a = p; return }
+      const r5 = (v) => Math.round(v * 1e4) / 1e4
+      const b = [Math.min(d.a[0], p[0]), Math.min(d.a[1], p[1]), Math.max(d.a[0], p[0]), Math.max(d.a[1], p[1])].map(r5)
+      d.a = null
+      d.onBox?.(b)
+    })
+    main.on('mousemove', (e) => {
+      const d = draw.current
+      if (d.on && d.a) main.getSource('rg-box')?.setData(rect([Math.min(d.a[0], e.lngLat.lng), Math.min(d.a[1], e.lngLat.lat), Math.max(d.a[0], e.lngLat.lng), Math.max(d.a[1], e.lngLat.lat)]))
+    })
     main.getCanvas().style.cursor = 'crosshair'
     let loaded = 0
     const done = () => { if (++loaded === 2) setReady((r) => r + 1) }
@@ -97,13 +150,38 @@ export default function MapView({ base, manifest, scene, layers, opacity, basema
     const { main, before } = maps.current
     if (!ready || !scene) return
     setImage(main, 'sar', base + scene.sar, corners, opacity.sar, layers.sar)
-    setImage(main, 'prob', base + scene.prob, corners, opacity.overlay, layers.prob)
-    setImage(main, 'cls', base + scene.cls, corners, opacity.overlay, layers.flood)
+    // A modelled day replaces the observed flood layers, never overlays them.
+    const tr = manifest.tracker
+    setImage(main, 'model', modelDay && tr && base + tr.image.replace('{date}', modelDay), corners, opacity.overlay, !!modelDay)
+    setImage(main, 'prob', base + scene.prob, corners, opacity.overlay, layers.prob && !modelDay)
+    setImage(main, 'cls', base + scene.cls, corners, opacity.overlay, layers.flood && !modelDay)
+    // Extra image layers under the flood classes: { dur, scar, game, rdur, rscar }: { url, opacity, corners? }
+    for (const id of ['dur', 'scar', 'game', 'rdur', 'rscar']) {
+      const x = extra?.[id]
+      setImage(main, 'x_' + id, x?.url, x?.corners ?? corners, x?.opacity ?? 0.8, !!x?.url, 'cls')
+    }
     const cmp = manifest.sensor_compare
     setImage(main, 'cmp', cmp && base + cmp.image, corners, opacity.overlay, !!(cmp && layers.compare && scene.date === cmp.date))
     const ref = manifest.refs[String(scene.track)]
     setImage(before, 'sar', ref && base + ref.sar, corners, 1, true)
-  }, [ready, scene, layers, opacity, base, corners, manifest])
+    const il = manifest.impact_layers
+    if (il) {
+      setImage(main, 'cropland', base + il.cropland, corners, 0.75, layers.cropland, 'prob')  // under the flood layers
+      setImage(main, 'population', base + il.population, corners, 0.8, layers.population, 'prob')
+      setVectors(main, base, il, layers)
+    }
+  }, [ready, scene, layers, opacity, base, corners, manifest, modelDay, extra])
+
+  useEffect(() => {
+    const { main } = maps.current
+    if (!ready || !main) return
+    setGeo(main, 'rg-res', region?.result?.geojson ?? EMPTY, [
+      { type: 'fill', paint: { 'fill-color': '#22d3ee', 'fill-opacity': 0.6 } },
+      { type: 'line', paint: { 'line-color': '#67e8f9', 'line-width': 0.8 } }])
+    setGeo(main, 'rg-box', region?.box ? rect(region.box) : EMPTY, [
+      { type: 'fill', paint: { 'fill-color': '#f59e0b', 'fill-opacity': 0.06 } },
+      { type: 'line', paint: { 'line-color': '#f59e0b', 'line-width': 2, 'line-dasharray': [3, 2] } }])
+  }, [ready, region?.box, region?.result, region?.drawing])
 
   useEffect(() => {
     const { main } = maps.current
