@@ -153,4 +153,4 @@ Live monitor: `python scripts/build_refpack.py chennai --model models/lgbm_chenn
 
 NISAR data: NASA/JPL and ISRO, distributed by ASF DAAC. Sentinel-1 RTC, Sentinel-2 L2A, Copernicus GLO-30, ESA WorldCover and JRC GSW were accessed via Microsoft Planetary Computer. ASF GLO-30 HAND. WorldPop 2025. OpenStreetMap contributors. geoBoundaries. Copernicus EMS EMSR935. Rainfall: ERA5 via Open-Meteo. Basemaps by Esri.
 
-**Team JalDrishti:** Thrinayani P · Thrijagathi P · Minhaj Parveen H · Nilani S 
+**Team JalDrishti:** · Minhaj Parveen H · Thrinayani P · Thrijagathi P · Nilani S 
