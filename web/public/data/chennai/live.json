@@ -486,19 +486,43 @@
     "processing": 0.03,
     "acquired_to_map": 152.59
    }
+  },
+  {
+   "granule": "NISAR_L2_UR_GCOV_038_084_A_008_4005_DHDH_A_20261217T001629_20261217T001704_P05036_F_F_J_001",
+   "track": 84,
+   "date": "2026-12-17",
+   "product": "UR",
+   "mode": "DHDH",
+   "acquired": "2026-12-17T00:16:29Z",
+   "available": "2026-12-17T07:50:32Z",
+   "available_source": "NASA CMR insert time",
+   "first_available": "2026-12-17T07:50:32Z",
+   "detected": "2026-12-17T10:04:44Z",
+   "status": "Flood map generated",
+   "attempts": 1,
+   "processing_start": "2026-12-17T10:04:50Z",
+   "processing_end": "2026-12-17T10:06:34Z",
+   "flood_km2": 1.8,
+   "latency_h": {
+    "acquired_to_available": 7.57,
+    "acquired_to_first_product": 7.57,
+    "available_to_detected": 2.24,
+    "processing": 0.03,
+    "acquired_to_map": 9.83
+   }
   }
  ],
- "checked_at": "2026-12-16T08:42:08Z",
+ "checked_at": "2026-12-17T10:04:44Z",
  "tracks": [
   84,
   149,
   156
  ],
  "latest_observation": {
-  "granule": "NISAR_L2_PR_GCOV_037_156_A_008_4005_DHDH_A_20261210T000829_20261210T000844_P05036_N_P_J_001",
-  "track": 156,
-  "acquired": "2026-12-10T00:08:29Z",
-  "product": "PR"
+  "granule": "NISAR_L2_UR_GCOV_038_084_A_008_4005_DHDH_A_20261217T001629_20261217T001704_P05036_F_F_J_001",
+  "track": 84,
+  "acquired": "2026-12-17T00:16:29Z",
+  "product": "UR"
  },
  "new_this_check": 1,
  "status": "Flood map generated"
